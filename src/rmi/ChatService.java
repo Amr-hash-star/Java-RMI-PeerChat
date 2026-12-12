@@ -2,6 +2,7 @@ package rmi;
 
 import java.rmi.Remote;
 import java.rmi.RemoteException;
+import java.util.List;
 import model.Message;
 
 public interface ChatService extends Remote {
@@ -9,9 +10,11 @@ public interface ChatService extends Remote {
     String notifyConnection(String remoteUsername, String remoteIp, int remotePort) throws RemoteException;
     void notifyDisconnection(String remoteUsername) throws RemoteException;
 
-    // Nouvelles méthodes façon WhatsApp
     void notifyTyping(boolean isTyping) throws RemoteException;
     void editMessage(String messageId, String newContent) throws RemoteException;
     void deleteMessage(String messageId) throws RemoteException;
     void updateProfilePicture(byte[] imageBytes) throws RemoteException;
+
+    // Synchronisation du groupe + liste des membres + liste des admins
+    void syncGroupInfo(String groupName, List<String> allMembersInfo, List<String> adminsList) throws RemoteException;
 }

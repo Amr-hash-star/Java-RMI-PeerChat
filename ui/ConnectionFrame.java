@@ -36,6 +36,35 @@ public class ConnectionFrame extends JFrame implements ChatServiceImpl.ChatListe
         initUI();
     }
 
+    // Constructeur 2 : Retour après déconnexion (réutilise le service RMI déjà actif)
+    public ConnectionFrame(RMIManager existingManager, String username, String localIp, int localPort) {
+        this.rmiManager = existingManager;
+        this.serviceStarted = true;
+        initUI();
+
+        // On met à jour le listener du service local vers cette fenêtre
+        this.rmiManager.getLocalService().setListener(this);
+
+        // On pré-remplit et verrouille la section locale déjà démarrée
+        txtUsername.setText(username);
+        txtUsername.setEnabled(false);
+        txtLocalIp.setText(localIp);
+        txtLocalIp.setEnabled(false);
+        txtLocalPort.setText(String.valueOf(localPort));
+        txtLocalPort.setEnabled(false);
+        txtRemoteIp.setText(existingManager.getLastRemoteIp());
+        txtRemotePort.setText(String.valueOf(existingManager.getLastRemotePort()));
+
+
+        btnStartService.setEnabled(false);
+        btnStartService.setBackground(new Color(51, 65, 85));
+        btnConnect.setEnabled(true);
+
+        lblStatus.setText("● Registre actif sur " + localIp + ":" + localPort + " — Prêt à se reconnecter");
+        lblStatus.setForeground(ACCENT_SUCCESS);
+    }
+
+
     private void initUI() {
         setTitle("RMI PeerChat — Configuration Réseau");
         setSize(500, 620);
@@ -218,7 +247,7 @@ public class ConnectionFrame extends JFrame implements ChatServiceImpl.ChatListe
     public void onRemoteConnected(String remoteUsername, String remoteIp, int remotePort) {
         new Thread(() -> {
             try {
-                if (rmiManager.getRemoteService() == null) {
+                if (rmiManager.getRemoteServices().isEmpty()) {
                     String myName = txtUsername.getText().trim();
                     String myIp = txtLocalIp.getText().trim();
                     int myPort = Integer.parseInt(txtLocalPort.getText().trim());
@@ -231,7 +260,11 @@ public class ConnectionFrame extends JFrame implements ChatServiceImpl.ChatListe
         }).start();
     }
 
-    private void openChatWindow(String myName, String peerDisplay) {
+    private boolean chatOpened = false;
+
+    private synchronized void openChatWindow(String myName, String peerDisplay) {
+        if (chatOpened) return; // Empêche d'ouvrir deux fenêtres de chat !
+        chatOpened = true;
         ChatFrame chatFrame = new ChatFrame(myName, peerDisplay, rmiManager);
         chatFrame.setVisible(true);
         this.dispose();

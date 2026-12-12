@@ -1,5 +1,9 @@
 package ui;
 
+import java.nio.file.Files;
+import java.io.FileWriter;
+import java.io.PrintWriter;
+
 import model.Message;
 import rmi.ChatServiceImpl;
 import rmi.RMIManager;
@@ -31,8 +35,9 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
     private JPanel messagesContainer;
     private JScrollPane scrollPane;
     private JTextField txtMessage;
-    private JButton btnSend, btnDisconnect;
+    private JButton btnSend, btnDisconnect, btnAddPeer;   // <-- btnAddPeer promu en attribut
     private JLabel lblStatus;
+    private JLabel lblPeer;   // <-- promu en attribut de classe
 
     private AvatarPanel remoteAvatar;
     private AvatarPanel myAvatar;
@@ -63,6 +68,11 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
         this.rmiManager.getLocalService().setListener(this);
         initTimers();
         initUI();
+
+        for (Message oldMsg : rmiManager.getMessageHistory()) {
+            boolean isMine = oldMsg.getSender().equals(myUsername);
+            addMessageBubble(oldMsg, isMine);
+        }
     }
 
     private void initTimers() {
@@ -83,7 +93,7 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
 
     private void initUI() {
         setTitle("Java RMI Chat — " + myUsername);
-        setSize(540, 640);
+        setSize(680, 650);   // <-- élargi à 680px pour éviter le texte coupé
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
         setLayout(new BorderLayout());
@@ -102,7 +112,7 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
         JPanel infoPanel = new JPanel(new GridLayout(2, 1));
         infoPanel.setBackground(HEADER_BG);
 
-        JLabel lblPeer = new JLabel(remoteUsername);
+        lblPeer = new JLabel(remoteUsername);   // <-- attribut de classe
         lblPeer.setForeground(TEXT_WHITE);
         lblPeer.setFont(new Font("SansSerif", Font.BOLD, 16));
 
@@ -133,6 +143,24 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
         btnDisconnect = createRoundedButton("Déconnexion", BTN_RED);
         btnDisconnect.addActionListener(e -> handleDisconnect());
 
+        // Bouton pour ajouter un participant (Discussion de groupe) -- promu en attribut
+        btnAddPeer = createRoundedButton("+ Groupe", new Color(51, 65, 85));
+        btnAddPeer.setToolTipText("Ajouter un participant à la discussion de groupe");
+        btnAddPeer.addActionListener(e -> handleAddGroupPeer());
+
+        // Bouton pour consulter les membres et gérer les admins
+        JButton btnMembers = createRoundedButton("👥 Membres", new Color(51, 65, 85));
+        btnMembers.setToolTipText("Voir les membres et gérer les administrateurs");
+        btnMembers.addActionListener(e -> handleShowMembersAndAdmins());
+
+        // Bouton pour consulter l'historique local sauvegardé sur le disque
+        JButton btnHistory = createRoundedButton("📜", new Color(51, 65, 85));
+        btnHistory.setToolTipText("Consulter l'historique local sauvegardé");
+        btnHistory.addActionListener(e -> handleViewLocalHistory());
+
+        rightHeader.add(btnAddPeer);
+        rightHeader.add(btnMembers);
+        rightHeader.add(btnHistory);
         rightHeader.add(myAvatar);
         rightHeader.add(btnDisconnect);
 
@@ -155,9 +183,13 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
         add(scrollPane, BorderLayout.CENTER);
 
         // --- 3. ZONE DE SAISIE EN BAS ---
-        JPanel bottomPanel = new JPanel(new BorderLayout(10, 0));
+        JPanel bottomPanel = new JPanel(new BorderLayout(8, 0));
         bottomPanel.setBackground(HEADER_BG);
         bottomPanel.setBorder(new EmptyBorder(12, 15, 12, 15));
+
+        JButton btnAttach = createRoundedButton("📎", new Color(51, 65, 85));
+        btnAttach.setToolTipText("Envoyer un fichier ou une image");
+        btnAttach.addActionListener(e -> handleSendFile());
 
         txtMessage = new JTextField();
         txtMessage.setBackground(BG_DARK);
@@ -170,7 +202,6 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
         ));
         txtMessage.addActionListener(e -> handleSendMessage());
 
-        // Détection de frappe au clavier
         txtMessage.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) { onTyping(); }
@@ -184,10 +215,62 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
         btnSend.setPreferredSize(new Dimension(110, 38));
         btnSend.addActionListener(e -> handleSendMessage());
 
+        bottomPanel.add(btnAttach, BorderLayout.WEST);
         bottomPanel.add(txtMessage, BorderLayout.CENTER);
         bottomPanel.add(btnSend, BorderLayout.EAST);
         add(bottomPanel, BorderLayout.SOUTH);
     }
+
+    
+     private void handleSendFile() {
+         JFileChooser chooser = new JFileChooser();
+         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+             File file = chooser.getSelectedFile();
+             // Limite de sécurité à 5 Mo pour RMI
+             if (file.length() > 5 * 1024 * 1024) {
+                 JOptionPane.showMessageDialog(this, "Fichier trop volumineux (max 5 Mo).", "Erreur", JOptionPane.WARNING_MESSAGE);
+                 return;
+             }
+             try {
+                 byte[] data = Files.readAllBytes(file.toPath());
+                 Message fileMsg = new Message(myUsername, file.getName(), data);
+                 rmiManager.addMessageToHistory(fileMsg);
+                 saveToLocalFile(fileMsg);
+
+                 MessageBubbleUI ui = addMessageBubble(fileMsg, true);
+
+                 new Thread(() -> {
+                     // try/catch À L'INTÉRIEUR de la boucle : un lien mort ne bloque plus les autres
+                     for (rmi.ChatService peer : new java.util.ArrayList<>(rmiManager.getRemoteServices())) {
+                         try {
+                             peer.receiveMessage(fileMsg);
+                         } catch (Exception ignored) {}
+                     }
+                     SwingUtilities.invokeLater(ui::markAsDelivered);
+                 }).start();
+             } catch (Exception ex) {
+                 JOptionPane.showMessageDialog(this, "Impossible de lire le fichier.", "Erreur", JOptionPane.ERROR_MESSAGE);
+               }
+         }
+     }
+
+     // Sauvegarde automatique de l'historique sur le disque (Bonus : Historique local)
+     private void saveToLocalFile(Message msg) {
+        try (PrintWriter out = new PrintWriter(new FileWriter("historique_" + myUsername + ".txt", true))) {
+            out.println("[" + msg.getTimestamp() + "] " + msg.getSender() + " : " + msg.getContent());
+        } catch (Exception ignored) {}
+
+        // Si c'est un fichier (PDF, PNG, etc.), on sauvegarde ses octets dans le dossier local "fichiers_recus"
+        if (msg.isFile()) {
+            try {
+                File dir = new File("fichiers_recus");
+                if (!dir.exists()) dir.mkdirs();
+                File savedFile = new File(dir, msg.getFileName());
+                Files.write(savedFile.toPath(), msg.getFileData());
+            } catch (Exception ignored) {}
+        }
+    }
+
 
     // --- GESTION DE LA FRAPPE ---
     private void onTyping() {
@@ -200,8 +283,8 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
     private void sendTypingStatus(boolean isTyping) {
         new Thread(() -> {
             try {
-                if (rmiManager.getRemoteService() != null) {
-                    rmiManager.getRemoteService().notifyTyping(isTyping);
+                for (rmi.ChatService peer : rmiManager.getRemoteServices()) {
+                    peer.notifyTyping(isTyping);
                 }
             } catch (Exception ignored) {}
         }).start();
@@ -244,7 +327,9 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
 
                 new Thread(() -> {
                     try {
-                        rmiManager.getRemoteService().updateProfilePicture(imageBytes);
+                        for (rmi.ChatService peer : rmiManager.getRemoteServices()) {
+                            peer.updateProfilePicture(imageBytes);
+                        }
                     } catch (Exception ex) {
                         ex.printStackTrace();
                     }
@@ -274,39 +359,72 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
         sendTypingStatus(false);
 
         Message msg = new Message(myUsername, text);
+        rmiManager.addMessageToHistory(msg);
+        saveToLocalFile(msg);
         txtMessage.setText("");
 
         MessageBubbleUI ui = addMessageBubble(msg, true);
 
         new Thread(() -> {
+            // try/catch À L'INTÉRIEUR de la boucle : un lien mort ne bloque plus les autres
+            for (rmi.ChatService peer : new java.util.ArrayList<>(rmiManager.getRemoteServices())) {
+                try {
+                    peer.receiveMessage(msg);
+                } catch (Exception ignored) {}
+            }
+            // Dès que receiveMessage réussit chez le destinataire -> Double coche bleue !
+            SwingUtilities.invokeLater(ui::markAsDelivered);
+        }).start();
+    }
+
+     @Override
+     public void onMessageReceived(Message message) {
+         SwingUtilities.invokeLater(() -> {
+             Toolkit.getDefaultToolkit().beep(); // Notification sonore !
+             rmiManager.addMessageToHistory(message);
+             saveToLocalFile(message);
+
+             for (MessageBubbleUI b : messageUIMap.values()) {
+                 if (b.isMine) b.markAsRead();
+             }
+             addMessageBubble(message, false);
+         });
+     }
+
+
+    @Override
+    public void onRemoteConnected(String remoteUsername, String remoteIp, int remotePort) {
+        new Thread(() -> {
             try {
-                rmiManager.getRemoteService().receiveMessage(msg);
-                // Dès que receiveMessage réussit chez le destinataire -> Double coche bleue !
-                SwingUtilities.invokeLater(ui::markAsDelivered);
-            } catch (Exception ex) {
-                SwingUtilities.invokeLater(() -> {
-                    lblStatus.setText("● Erreur d'envoi (hors ligne)");
-                    lblStatus.setForeground(Color.RED);
-                });
+                // On se connecte silencieusement au membre qui revient
+                rmiManager.connectSilently(remoteUsername, remoteIp, remotePort);
+
+                // Si nous sommes dans un groupe, on renvoie immédiatement les infos du groupe à tout le monde !
+                if (rmiManager.getGroupName() != null) {
+                    Thread.sleep(300);
+                    for (rmi.ChatService peer : rmiManager.getRemoteServices()) {
+                        try {
+                            peer.syncGroupInfo(rmiManager.getGroupName(), rmiManager.getGroupMembers(), rmiManager.getGroupAdmins());
+                        } catch (Exception ignored) {}
+                    }
+                    SwingUtilities.invokeLater(() -> updateHeaderForGroup(rmiManager.getGroupName(), rmiManager.getGroupMembers()));
+                } else {
+                    // Cas discussion privée 1-à-1
+                    SwingUtilities.invokeLater(() -> {
+                        this.remoteUsername = remoteUsername;
+                        lblStatus.setText("● En ligne");
+                        lblStatus.setForeground(new Color(16, 185, 129));
+                        txtMessage.setEnabled(true);
+                        btnSend.setEnabled(true);
+                        btnDisconnect.setText("Déconnexion");
+                    });
+                }
+            } catch (Exception e) {
+                e.printStackTrace();
             }
         }).start();
     }
 
-    @Override
-    public void onMessageReceived(Message message) {
-        SwingUtilities.invokeLater(() -> {
-            for (MessageBubbleUI b : messageUIMap.values()) {
-                if (b.isMine) {
-                    b.markAsRead();
-                }
-            }
-            addMessageBubble(message, false);
-        });
-    }
-
-    @Override
-    public void onRemoteConnected(String remoteUsername, String remoteIp, int remotePort) {
-    }
 
     @Override
     public void onMessageEdited(String messageId, String newContent) {
@@ -328,10 +446,22 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
     public void onRemoteDisconnected(String remoteUsername) {
         SwingUtilities.invokeLater(() -> {
             typingDotsTimer.stop();
+
+            // CAS 1 : Discussion de GROUPE -> On ne bloque PAS le chat des autres !
+            if (rmiManager.getGroupName() != null) {
+                rmiManager.removeMemberByName(remoteUsername);
+                updateHeaderForGroup(rmiManager.getGroupName(), rmiManager.getGroupMembers());
+                JOptionPane.showMessageDialog(this, remoteUsername + " a quitté le groupe.", "Information", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+
+            // CAS 2 : Discussion PRIVÉE (1-à-1) -> On bloque en attendant la reconnexion
+            rmiManager.clearRemoteService();
             lblStatus.setText("● " + remoteUsername + " s'est déconnecté");
             lblStatus.setForeground(Color.ORANGE);
             txtMessage.setEnabled(false);
             btnSend.setEnabled(false);
+            btnDisconnect.setText("Retour connexion");
             JOptionPane.showMessageDialog(this, remoteUsername + " a quitté la conversation.", "Information", JOptionPane.INFORMATION_MESSAGE);
         });
     }
@@ -339,17 +469,32 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
     private void handleDisconnect() {
         new Thread(() -> {
             try {
-                if (rmiManager.getRemoteService() != null) {
-                    rmiManager.getRemoteService().notifyDisconnection(myUsername);
+                for (rmi.ChatService peer : rmiManager.getRemoteServices()) {
+                    try {
+                        peer.notifyDisconnection(myUsername);
+                    } catch (Exception ignored) {}
                 }
             } catch (Exception ignored) {
             } finally {
-                System.exit(0);
+                // On réinitialise uniquement le lien vers l'ancien correspondant
+                rmiManager.clearRemoteService();
+
+                SwingUtilities.invokeLater(() -> {
+                    ConnectionFrame newConn = new ConnectionFrame(
+                        rmiManager, 
+                        myUsername, 
+                        rmiManager.getLocalIp(), 
+                        rmiManager.getLocalPort()
+                    );
+                    newConn.setVisible(true);
+                    this.dispose();
+                });
             }
         }).start();
     }
 
-        // --- CONSTRUCTION D'UNE BULLE INTERACTIVE ---
+
+    // --- CONSTRUCTION D'UNE BULLE INTERACTIVE ---
     private MessageBubbleUI addMessageBubble(Message msg, boolean isMine) {
         JPanel row = new JPanel(new FlowLayout(isMine ? FlowLayout.RIGHT : FlowLayout.LEFT, 0, 0));
         row.setBackground(BG_DARK);
@@ -405,7 +550,9 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
                     bubbleUI.updateText(newText.trim(), true);
                     new Thread(() -> {
                         try {
-                            rmiManager.getRemoteService().editMessage(msg.getId(), newText.trim());
+                            for (rmi.ChatService peer : rmiManager.getRemoteServices()) {
+                                peer.editMessage(msg.getId(), newText.trim());
+                            }
                         } catch (Exception ignored) {}
                     }).start();
                 }
@@ -416,7 +563,9 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
                 bubbleUI.markAsDeleted();
                 new Thread(() -> {
                     try {
-                        rmiManager.getRemoteService().deleteMessage(msg.getId());
+                        for (rmi.ChatService peer : rmiManager.getRemoteServices()) {
+                            peer.deleteMessage(msg.getId());
+                        }
                     } catch (Exception ignored) {}
                 }).start();
             });
@@ -426,6 +575,28 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
             bubble.setComponentPopupMenu(menu);
             bubble.setToolTipText("Clic droit pour modifier ou supprimer");
         }
+
+        // Si c'est un fichier reçu, un clic permet de le télécharger/enregistrer
+        if (msg.isFile() && !isMine) {
+            bubble.setCursor(new Cursor(Cursor.HAND_CURSOR));
+            bubble.setToolTipText("Cliquez pour enregistrer ce fichier");
+            bubble.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    JFileChooser saver = new JFileChooser();
+                    saver.setSelectedFile(new File(msg.getFileName()));
+                    if (saver.showSaveDialog(ChatFrame.this) == JFileChooser.APPROVE_OPTION) {
+                        try {
+                            Files.write(saver.getSelectedFile().toPath(), msg.getFileData());
+                            JOptionPane.showMessageDialog(ChatFrame.this, "Fichier enregistré avec succès !");
+                        } catch (Exception ex) {
+                            JOptionPane.showMessageDialog(ChatFrame.this, "Erreur lors de l'enregistrement.", "Erreur", JOptionPane.ERROR_MESSAGE);
+                        }
+                    }
+                }
+           });
+        }
+
 
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height + 10));
         messagesContainer.add(row);
@@ -439,6 +610,192 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
         });
 
         return bubbleUI;
+    }
+
+    private void handleAddGroupPeer() {
+        String currentGroup = rmiManager.getGroupName();
+
+        // 1. Si le groupe n'existe pas encore, celui qui le crée devient le 1er Admin !
+        if (currentGroup == null) {
+            currentGroup = JOptionPane.showInputDialog(this, "Nom du groupe à créer :", "Groupe Master DevOps");
+            if (currentGroup == null || currentGroup.trim().isEmpty()) return;
+            rmiManager.setGroupName(currentGroup.trim());
+            rmiManager.addAdmin(myUsername); // Le créateur devient Admin !
+        } else {
+            // 2. Si le groupe existe déjà, vérifier que l'utilisateur est Admin
+            if (!rmiManager.isAdmin(myUsername)) {
+                JOptionPane.showMessageDialog(this, "Accès refusé : seuls les administrateurs peuvent ajouter des membres.", "Permission requise", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+        }
+
+        String ip = JOptionPane.showInputDialog(this, "Adresse IP du participant à ajouter :", rmiManager.getLocalIp());
+        if (ip == null || ip.trim().isEmpty()) return;
+
+        String portStr = JOptionPane.showInputDialog(this, "Port RMI du participant :", "1101");
+        if (portStr == null || portStr.trim().isEmpty()) return;
+
+        int port;
+        try {
+            port = Integer.parseInt(portStr.trim());
+        } catch (NumberFormatException e) {
+            JOptionPane.showMessageDialog(this, "Le port doit être un nombre.", "Erreur", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
+        // 3. Vérifier si la personne est déjà dans le groupe (ou si c'est soi-même)
+        if (rmiManager.isAlreadyMember(ip.trim(), port)) {
+            JOptionPane.showMessageDialog(this, "Cet utilisateur est déjà membre du groupe !", "Déjà présent", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        final String finalGroupName = rmiManager.getGroupName();
+        new Thread(() -> {
+            try {
+                String newPeerName = rmiManager.connectToRemote(ip.trim(), port, myUsername, rmiManager.getLocalIp(), rmiManager.getLocalPort());
+                Thread.sleep(300); // Laisse le temps à la fenêtre du nouveau membre de s'ouvrir !
+                for (rmi.ChatService peer : rmiManager.getRemoteServices()) {
+                    peer.syncGroupInfo(finalGroupName, rmiManager.getGroupMembers(), rmiManager.getGroupAdmins());
+                }
+
+                SwingUtilities.invokeLater(() -> {
+                    updateHeaderForGroup(finalGroupName, rmiManager.getGroupMembers());
+                    JOptionPane.showMessageDialog(this, newPeerName + " a rejoint le groupe \"" + finalGroupName + "\" !");
+                });
+            } catch (Exception ex) {
+                SwingUtilities.invokeLater(() -> 
+                    JOptionPane.showMessageDialog(this, "Impossible d'ajouter ce participant : " + ex.getMessage(), "Erreur", JOptionPane.ERROR_MESSAGE)
+                );
+            }
+        }).start();
+    }
+
+    // Fenêtre "Membres & Administrateurs" (permet à un Admin de nommer un autre Admin)
+    private void handleShowMembersAndAdmins() {
+        if (rmiManager.getGroupName() == null) {
+            JOptionPane.showMessageDialog(this, "Discussion privée entre " + myUsername + " et " + remoteUsername + ".", "Participants", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        StringBuilder sb = new StringBuilder("Groupe : " + rmiManager.getGroupName() + "\n\n");
+        java.util.List<String> nonAdminNames = new java.util.ArrayList<>();
+
+        for (String info : rmiManager.getGroupMembers()) {
+            String name = info.split("\\|")[0];
+            boolean admin = rmiManager.isAdmin(name);
+            sb.append("• ").append(name).append(admin ? "  [👑 Admin]" : "  [Membre]").append("\n");
+            if (!admin) nonAdminNames.add(name);
+        }
+
+        // Si je suis Admin et qu'il y a des membres non-admins, je peux en promouvoir un !
+        if (rmiManager.isAdmin(myUsername) && !nonAdminNames.isEmpty()) {
+            sb.append("\nVoulez-vous nommer un membre Administrateur ?");
+            int choice = JOptionPane.showConfirmDialog(this, sb.toString(), "Membres du groupe", JOptionPane.YES_NO_OPTION);
+            if (choice == JOptionPane.YES_OPTION) {
+                String selected = (String) JOptionPane.showInputDialog(
+                    this, "Choisissez le membre à promouvoir Admin :", "Nommer Admin",
+                    JOptionPane.QUESTION_MESSAGE, null, nonAdminNames.toArray(), nonAdminNames.get(0)
+                );
+                if (selected != null) {
+                    rmiManager.addAdmin(selected);
+                    new Thread(() -> {
+                        try {
+                            for (rmi.ChatService peer : rmiManager.getRemoteServices()) {
+                                peer.syncGroupInfo(rmiManager.getGroupName(), rmiManager.getGroupMembers(), rmiManager.getGroupAdmins());
+                            }
+                        } catch (Exception ignored) {}
+                    }).start();
+                    JOptionPane.showMessageDialog(this, selected + " est maintenant Administrateur du groupe !");
+                }
+            }
+        } else {
+            JOptionPane.showMessageDialog(this, sb.toString(), "Membres du groupe", JOptionPane.INFORMATION_MESSAGE);
+        }
+    }
+
+    @Override
+    public void onGroupInfoUpdated(String groupName, java.util.List<String> allMembersInfo, java.util.List<String> adminsList) {
+        rmiManager.setGroupName(groupName);
+        rmiManager.setGroupAdmins(adminsList);
+
+        for (String memberInfo : allMembersInfo) {
+            String[] parts = memberInfo.split("\\|");
+            if (parts.length == 3) {
+                rmiManager.addMemberInfo(parts[0], parts[1], Integer.parseInt(parts[2]));
+                rmiManager.connectSilently(parts[0], parts[1], Integer.parseInt(parts[2]));
+            }
+        }
+        SwingUtilities.invokeLater(() -> updateHeaderForGroup(groupName, rmiManager.getGroupMembers()));
+    }
+
+    private void updateHeaderForGroup(String groupName, java.util.List<String> allMembersInfo) {
+        lblPeer.setText(groupName);
+        remoteAvatar.setInitial(groupName); // Affiche "G" pour "Groupe Master DevOps" !
+
+        boolean amIAdmin = rmiManager.isAdmin(myUsername);
+        btnAddPeer.setVisible(amIAdmin); // Caché si je ne suis pas Admin !
+
+        String roleTag = amIAdmin ? " • Admin" : "";
+        lblStatus.setText("● " + allMembersInfo.size() + " membres" + roleTag);
+        lblStatus.setForeground(new Color(16, 185, 129));
+        setTitle("Java RMI Chat — " + groupName + " (" + myUsername + ")");
+    }
+
+ private void handleViewLocalHistory() {
+        File historyFile = new File("historique_" + myUsername + ".txt");
+        if (!historyFile.exists()) {
+            JOptionPane.showMessageDialog(this, "Aucun historique enregistré pour le moment.", "Historique", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        try {
+            String content = Files.readString(historyFile.toPath());
+            JPanel panel = new JPanel(new BorderLayout(0, 10));
+
+            JTextArea area = new JTextArea(content, 16, 44);
+            area.setEditable(false);
+            area.setBackground(BG_DARK);
+            area.setForeground(TEXT_WHITE);
+            area.setFont(new Font("Monospaced", Font.PLAIN, 12));
+            panel.add(new JScrollPane(area), BorderLayout.CENTER);
+
+            // Vérifie s'il y a des fichiers sauvegardés dans "fichiers_recus/"
+            File dir = new File("fichiers_recus");
+            File[] files = dir.exists() ? dir.listFiles() : null;
+
+            if (files != null && files.length > 0) {
+                JPanel fileBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+                JComboBox<String> comboFiles = new JComboBox<>();
+                for (File f : files) {
+                    comboFiles.addItem(f.getName());
+                }
+
+                JButton btnDownload = new JButton("💾 Enregistrer ce fichier");
+                btnDownload.addActionListener(e -> {
+                    String selectedName = (String) comboFiles.getSelectedItem();
+                    if (selectedName == null) return;
+                    File sourceFile = new File(dir, selectedName);
+                    JFileChooser saver = new JFileChooser();
+                    saver.setSelectedFile(new File(selectedName));
+                    if (saver.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {
+                        try {
+                            Files.copy(sourceFile.toPath(), saver.getSelectedFile().toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                            JOptionPane.showMessageDialog(this, "Fichier enregistré avec succès !");
+                        } catch (Exception ex) {
+                            JOptionPane.showMessageDialog(this, "Erreur lors de l'enregistrement.", "Erreur", JOptionPane.ERROR_MESSAGE);
+                        }
+                    }
+                });
+
+                fileBar.add(new JLabel("Fichiers de l'historique :"));
+                fileBar.add(comboFiles);
+                fileBar.add(btnDownload);
+                panel.add(fileBar, BorderLayout.SOUTH);
+            }
+
+            JOptionPane.showMessageDialog(this, panel, "Historique local (" + historyFile.getName() + ")", JOptionPane.PLAIN_MESSAGE);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Erreur de lecture de l'historique.", "Erreur", JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     // Classe utilitaire pour manipuler facilement une bulle existante
@@ -525,7 +882,7 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
     }
 
     private static class AvatarPanel extends JPanel {
-        private final String initial;
+        private String initial; // <-- retiré "final" pour pouvoir la modifier
         private final Color circleColor;
         private BufferedImage profileImage;
 
@@ -538,6 +895,12 @@ public class ChatFrame extends JFrame implements ChatServiceImpl.ChatListener {
 
         public void setImage(BufferedImage img) {
             this.profileImage = img;
+            repaint();
+        }
+
+        public void setInitial(String name) {
+            this.initial = (name != null && !name.isEmpty()) ? name.substring(0, 1).toUpperCase() : "?";
+            this.profileImage = null;
             repaint();
         }
 

@@ -16,6 +16,9 @@ public class ChatServiceImpl extends UnicastRemoteObject implements ChatService 
         default void onMessageEdited(String messageId, String newContent) {}
         default void onMessageDeleted(String messageId) {}
         default void onProfilePictureUpdated(byte[] imageBytes) {}
+
+        // Dans ChatListener :
+        default void onGroupInfoUpdated(String groupName, java.util.List<String> allMembersInfo, java.util.List<String> adminsList) {}
     }
 
     private String localUsername;
@@ -65,5 +68,11 @@ public class ChatServiceImpl extends UnicastRemoteObject implements ChatService 
     @Override
     public void updateProfilePicture(byte[] imageBytes) throws RemoteException {
         if (listener != null) listener.onProfilePictureUpdated(imageBytes);
+    }
+
+    // Dans ChatServiceImpl :
+    @Override
+    public void syncGroupInfo(String groupName, java.util.List<String> allMembersInfo, java.util.List<String> adminsList) throws RemoteException {
+        if (listener != null) listener.onGroupInfoUpdated(groupName, allMembersInfo, adminsList);
     }
 }
