@@ -1,29 +1,130 @@
 # RMI PeerChat
 
-Application de messagerie instantanée **Peer-to-Peer (P2P)** en Java, construite autour de **Java RMI** pour la communication réseau et **Swing** pour l'interface graphique.
-
-Chaque instance joue à la fois le rôle de client **et** de serveur : aucun serveur central n'est nécessaire. Deux utilisateurs sur deux ordinateurs différents peuvent discuter directement en temps réel, en privé ou en groupe.
+Application de messagerie instantanée Peer-to-Peer (P2P) en Java (Java RMI et Swing), permettant à plusieurs utilisateurs sur des machines distinctes de communiquer directement en temps réel (en privé ou en groupe) sans serveur central.
 
 ---
 
 ## Sommaire
 
-- [Fonctionnalités](#fonctionnalités)
-- [Organisation du code](#organisation-du-code)
-- [Prérequis](#prérequis)
-- [Lancer l'application](#lancer-lapplication)
-- [Comprendre les adresses IP](#comprendre-les-adresses-ip)
-- [Tester sur deux ordinateurs](#tester-sur-deux-ordinateurs)
-- [Tester seul sur le même ordinateur](#tester-seul-sur-le-même-ordinateur)
-- [Utiliser les discussions de groupe](#utiliser-les-discussions-de-groupe)
-- [Transfert de fichiers et historique](#transfert-de-fichiers-et-historique)
+- [Commandes d'installation et de lancement](#commandes-dinstallation-et-de-lancement)
+- [Comment trouver et saisir les adresses IP](#comment-trouver-et-saisir-les-adresses-ip)
+- [Tests à effectuer](#tests-à-effectuer)
+- [Fonctionnalités détaillées](#fonctionnalités-détaillées)
 - [Lancer avec Docker](#lancer-avec-docker)
 - [Intégration continue (GitHub Actions)](#intégration-continue-github-actions)
 - [Dépannage](#dépannage)
 
 ---
 
-## Fonctionnalités
+## Commandes d'installation et de lancement
+
+### Sur Windows (PowerShell)
+
+1. Cloner le projet :
+
+```powershell
+git clone https://github.com/Amr-hash-star/Java-RMI-PeerChat.git
+cd Java-RMI-PeerChat
+```
+
+2. Lancer directement l'application (avec le `.jar` fourni) :
+
+```powershell
+java -jar RMIChat.jar
+```
+
+3. (Optionnel) Recompiler le projet depuis les sources (compatible Java 17+) :
+
+```powershell
+Remove-Item -Recurse -Force out -ErrorAction SilentlyContinue
+mkdir out
+javac --release 17 -d out (Get-ChildItem -Recurse -Filter *.java).FullName
+jar cfe RMIChat.jar Main -C out .
+java -jar RMIChat.jar
+```
+
+### Sur Linux (Kali Linux / Ubuntu / Debian)
+
+1. Vérifier que Java est installé (version 17 minimum) :
+
+```bash
+java -version
+```
+
+> Si Java n'est pas installé : `sudo apt update && sudo apt install -y default-jre`
+
+2. Cloner le dépôt et lancer l'application :
+
+```bash
+git clone https://github.com/Amr-hash-star/Java-RMI-PeerChat.git
+cd Java-RMI-PeerChat
+java -jar RMIChat.jar
+```
+
+---
+
+## Comment trouver et saisir les adresses IP
+
+### Récupérer l'adresse IP de chaque machine
+
+- **Sur Windows** : ouvrir un terminal et taper `ipconfig`. Repérer la ligne **Adresse IPv4** de la carte Wi-Fi ou Ethernet active (ex. `<IP_WINDOWS>`). Ne pas utiliser l'IP d'une carte virtuelle comme VirtualBox (`192.168.56.1`).
+- **Sur Linux (ou VM Kali Linux)** : ouvrir un terminal et taper `ip a`. Repérer l'adresse `inet` de l'interface réseau active `eth0` ou `wlan0` (ex. `<IP_LINUX>`).
+
+> **Note** : si vous utilisez une machine virtuelle, configurer sa carte réseau en **Accès par pont / Bridged Adapter** afin qu'elle obtienne une IP sur le même réseau local que l'hôte.
+
+### Règles de saisie dans l'interface
+
+- **Adresse IP locale** : entrer l'adresse IPv4 de la machine sur laquelle la fenêtre est ouverte.
+- **Adresse IP distante** : entrer l'adresse IPv4 de l'autre machine avec laquelle vous souhaitez communiquer.
+- **Autorisation réseau** : désactiver temporairement le pare-feu (ou autoriser Java sur le port `1099`) afin que les deux machines puissent se joindre.
+
+---
+
+## Tests à effectuer
+
+### Test 1 — Communication P2P entre deux machines (ex. Windows et Linux)
+
+1. **Sur la Machine A (ex. Windows)** :
+   - Nom d'utilisateur : `Utilisateur_A`
+   - Adresse IP locale : `<IP_MACHINE_A>`
+   - Port RMI local : `1099`
+   - Cliquer sur **Démarrer le service RMI**.
+
+2. **Sur la Machine B (ex. Kali Linux)** :
+   - Nom d'utilisateur : `Utilisateur_B`
+   - Adresse IP locale : `<IP_MACHINE_B>`
+   - Port RMI local : `1099`
+   - Cliquer sur **Démarrer le service RMI**.
+   - Adresse IP distante : `<IP_MACHINE_A>`
+   - Port RMI distant : `1099`
+   - Cliquer sur **Établir la connexion P2P**.
+
+3. **Vérifications** :
+   - La fenêtre de discussion s'ouvre automatiquement sur les deux postes.
+   - Envoyer un message dans les deux sens : vérifier l'horodatage, le bip sonore, l'indicateur de frappe (`...`) et les coches de lecture (`✓✓` gris à l'envoi, vert à la réponse).
+
+### Test 2 — Discussion de groupe et rôles Administrateur (3 utilisateurs)
+
+> Il est possible d'ouvrir une 3ᵉ instance sur l'une des deux machines en utilisant un port local différent, par exemple `1100`.
+
+1. Une fois la discussion ouverte entre Utilisateur A et Utilisateur B, cliquer sur **+ Groupe** chez Utilisateur A.
+2. Saisir un nom de groupe : Utilisateur A devient automatiquement **Administrateur**.
+3. Saisir l'adresse IP et le port (`1100`) du 3ᵉ participant (Utilisateur C) : il rejoint automatiquement le groupe.
+4. **Vérifications** :
+   - Les 3 participants voient le nom du groupe et peuvent s'envoyer des messages simultanément.
+   - Le bouton **+ Groupe** est masqué chez les membres non-administrateurs.
+   - Cliquer sur **👥 Membres** chez l'administrateur pour promouvoir un autre membre en administrateur.
+
+### Test 3 — Transfert de fichiers, historique et gestion d'erreurs
+
+1. **Envoi de fichier (📎)** : cliquer sur le trombone pour envoyer une image ou un PDF (< 5 Mo), puis cliquer sur la bulle reçue chez le correspondant pour l'enregistrer.
+2. **Historique local (📜)** : cliquer sur l'icône d'historique en haut à droite pour lire la conversation sauvegardée sur le disque et télécharger les fichiers échangés.
+3. **Gestion d'erreurs** : tester une connexion vers une IP incorrecte ou un port arrêté pour vérifier l'affichage d'un message d'erreur clair sans blocage.
+4. **Déconnexion et reconnexion** : cliquer sur **Déconnexion**, vérifier la notification chez le correspondant, puis cliquer à nouveau sur **Établir la connexion P2P** pour reprendre la session avec l'historique conservé.
+
+---
+
+## Fonctionnalités détaillées
 
 ### Messagerie
 
@@ -50,135 +151,6 @@ Chaque instance joue à la fois le rôle de client **et** de serveur : aucun ser
 - **Sauvegarde automatique** de chaque fichier reçu ou envoyé dans le dossier local `fichiers_recus/`.
 - **Historique local** au format texte (`historique_<utilisateur>.txt`) consultable depuis le bouton **📜**.
 - **Téléchargement sélectif** : la fenêtre d'historique propose une liste déroulante des fichiers sauvegardés et un bouton pour les enregistrer où l'on veut.
-
----
-
-## Organisation du code
-
-.
-├── Main.java # Point d'entrée : lance l'interface graphique
-├── src/
-│ ├── model/
-│ │ └── Message.java # Message sérialisable (id, auteur, contenu   heure, fichier)
-│ ├── rmi/
-│ │ ├── ChatService.java # Interface RMI (contrat distant)
-│ │ ├── ChatServiceImpl.java # Implémentation du service + interface ChatListener
-│ │ └── RMIManager.java # Registre local, liste des pairs, gestion du groupe
-│ └── ui/
-│ ├── ConnectionFrame.java # Fenêtre de configuration et de connexion
-│ └── ChatFrame.java # Fenêtre principale de discussion
-├── fichiers_recus/ # (créé automatiquement) fichiers échangés
-├── historique_<utilisateur>.txt # (créé automatiquement) historique local
-├── Dockerfile # Image Docker pour exécuter l'application
-├── .github/workflows/build.yml # CI : compilation et packaging automatiques
-└── README.md
-
-
-
-
-
-- **`Main.java`** : point d'entrée qui instancie `ConnectionFrame`.
-
-- **`Message`** : implémente `Serializable` pour pouvoir voyager sur le réseau. Porte un identifiant unique (`UUID`) qui sert à la modification et à la suppression.
-
-- **`ChatService`** : l'interface RMI qui définit les actions disponibles à distance — envoi de message, notification de frappe, édition, suppression, changement de photo, synchronisation de groupe.
-
-- **`ChatServiceImpl`** : reçoit les appels RMI et les relaie à l'interface graphique via `ChatListener`. Toutes les méthodes de notification sont `default` dans le listener, ce qui évite d'avoir à les implémenter dans `ConnectionFrame`.
-
-- **`RMIManager`** : démarre le registre RMI local, conserve la liste des pairs (`remoteServices`), gère le nom du groupe, la liste des membres (`Nom|IP|Port`) et la liste des admins. Il déduplique sur le nom ou le couple IP:Port.
-
-- **`ConnectionFrame`** : saisie du pseudo, du port local, de l'IP/port distant. Propose aussi une reconnexion rapide après déconnexion.
-
-- **`ChatFrame`** : interface principale — bulles arrondies, indicateur de frappe animé, menu contextuel, boutons `+ Groupe`, `👥 Membres`, `📜`, avatar cliquable.
-
----
-
-## Prérequis
-
-- **Java 11 ou supérieur** (`java -version` pour vérifier).
-
-- Aucune dépendance externe : tout repose sur la bibliothèque standard (RMI, Swing, `ImageIO`, `Files`).
-
-- Pour les tests sur deux machines : les deux PC sur le même réseau local et le pare-feu autorisant Java (ou au moins les ports utilisés).
-
----
-
-## Lancer l'application
-
-### Option 1 — Avec le fichier exécutable (le plus simple)
-
-Un fichier `RMIChat.jar` est déjà prêt à la racine du projet :
-
-```bash
-java -jar RMIChat.jar
-
-### Option 2 — Recompiler depuis le code source
-
-**Sous Windows (PowerShell) :**
-
-```powershell
-mkdir out -Force
-javac -d out (Get-ChildItem -Recurse -Filter *.java).FullName
-jar cfe RMIChat.jar Main -C out .
-java -jar RMIChat.jar
-```
-
-**Sous Linux / macOS :**
-
-```bash
-mkdir -p out
-javac -d out $(find . -name "*.java")
-jar cfe RMIChat.jar Main -C out .
-java -jar RMIChat.jar
-```
-
----
-
-## Comprendre les adresses IP
-
-- **Adresse IP locale** : c'est l'adresse IP réelle de votre machine sur le réseau. Elle est détectée et pré-remplie au lancement.
-- **Adresse IP distante** : initialisée à `127.0.0.1` par défaut, car l'application ne peut pas deviner l'adresse du correspondant. Il faut la remplacer par l'IP locale de l'autre ordinateur (ou la laisser à `127.0.0.1` pour un test sur le même PC).
-
----
-
-## Tester sur deux ordinateurs
-
-1. Connecter les deux PC sur le même réseau Wi-Fi ou local, et vérifier que le pare-feu autorise Java.
-2. Lancer `RMIChat.jar` sur chaque machine. L'adresse IP locale s'affiche automatiquement.
-3. Sur chaque PC : saisir son nom d'utilisateur, puis cliquer sur **Démarrer le service RMI** (port `1099` par exemple).
-4. Renseigner l'adresse IP locale et le port de l'autre PC dans le champ **Adresse IP distante**, puis cliquer sur **Établir la connexion P2P**.
-
----
-
-## Tester seul sur le même ordinateur
-
-Comme le terminal reste occupé tant que la première fenêtre est ouverte, il existe deux méthodes simples pour lancer deux instances en parallèle :
-
-- **Depuis VS Code (recommandé)** : ouvrir `Main.java`, cliquer une première fois sur **Run** au-dessus de `main`, puis cliquer une seconde fois pour ouvrir la deuxième fenêtre.
-- **Depuis le terminal** : ouvrir deux onglets de terminal (`+` dans VS Code) et exécuter `java -jar RMIChat.jar` dans chacun.
-
-Une fois les deux fenêtres ouvertes, laisser `127.0.0.1` comme adresse distante, mais utiliser **deux ports locaux différents** (par exemple `1099` pour la première fenêtre et `1100` pour la seconde).
-
----
-
-## Utiliser les discussions de groupe
-
-1. Sur la fenêtre de chat, cliquer sur **+ Groupe**.
-2. Si aucun groupe n'existe encore, saisir un nom (par exemple `Groupe Master DevOps`). Le créateur devient automatiquement **admin**.
-3. Saisir l'IP et le port d'un participant à ajouter. L'application refuse l'auto-invitation et les doublons.
-4. La liste complète des membres et des admins est diffusée à tous les participants. Les membres déjà présents se relient silencieusement entre eux.
-5. Pour promouvoir un membre : cliquer sur **👥 Membres**, sélectionner la personne, confirmer. La nouvelle liste est synchronisée partout.
-
-Le bouton **+ Groupe** n'est visible que pour les administrateurs du groupe : les membres simples peuvent discuter mais pas inviter.
-
----
-
-## Transfert de fichiers et historique
-
-- **Envoyer un fichier** : cliquer sur le trombone `📎` dans la barre de saisie. Les fichiers de plus de 5 Mo sont refusés pour rester dans les limites raisonnables de RMI.
-- **Recevoir un fichier** : la bulle reçue devient cliquable. Un clic ouvre une boîte de dialogue pour enregistrer le fichier où vous voulez.
-- **Sauvegarde automatique** : chaque fichier envoyé ou reçu est copié dans `fichiers_recus/` (créé au premier usage). L'historique texte `historique_<utilisateur>.txt` est mis à jour à chaque message.
-- **Consulter l'historique** : cliquer sur **📜** dans l'en-tête. La fenêtre affiche tout l'historique texte, et si `fichiers_recus/` contient des fichiers, une liste déroulante permet d'en choisir un et de l'enregistrer ailleurs.
 
 ---
 
@@ -230,7 +202,7 @@ Cela permet de vérifier automatiquement que le code compile après chaque modif
 **L'application ne démarre pas sous Linux**
 
 - Installer un JRE : `sudo apt install default-jre` (Debian/Ubuntu) ou équivalent.
-- Vérifier que `java -version` renvoie au moins la version 11.
+- Vérifier que `java -version` renvoie au moins la version 11 (idéalement 17).
 
 **Deux instances sur le même PC se bloquent**
 
