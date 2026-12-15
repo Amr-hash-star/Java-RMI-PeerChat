@@ -219,6 +219,12 @@ Cela permet de vérifier automatiquement que le code compile après chaque modif
 - Vérifier que tous les participants ont bien reçu le premier `syncGroupInfo` (visible dans la console si vous ajoutez des traces).
 - En cas de doute, un admin peut promouvoir un membre puis annuler : la diffusion de `syncGroupInfo` force une re-synchronisation de l'ensemble.
 
+
+  ## Démonstration Vidéo
+
+[Voir la vidéo de démonstration pratique]
+
+
 ---
 
 *Projet réalisé dans le cadre du cursus Master DevOps — Java RMI + Swing.*
